@@ -44,8 +44,18 @@ const CAT_PART = { '팔레트': '눈', '블러셔': '볼', '립': '입술', '애
 const CAT_ICON = { '팔레트': 'palette', '블러셔': 'blush', '립': 'tube', '애교살 펜슬': 'aegyo', '립펜슬': 'lippencil' };
 const HERO_ICON = { '팔레트': 'palette', '블러셔': 'shadow', '립': 'lipstick', '애교살 펜슬': 'aegyo', '립펜슬': 'lippencil' };
 const ICON_FILE = { palette: 'palette', blush: 'blush', pot: 'shadow', tube: 'tube', aegyo: 'aegyo', lippencil: 'lippencil' };
-const STATUS = { assessed: '톤 분류 완료', provisional: '잠정 분류', review: '톤 보류', modifier: '믹싱용' };
+const STATUS = { assessed: '톤 분류 완료', provisional: '잠정 분류', review: '톤 보류', modifier: '믹싱용', user: '내가 고른 톤', unclassified: '미분류' };
 const LABEL = { primary: ['딱 맞아요', 'mint'], secondary: ['잘 어울려요', 'pink'], similar: ['비슷해요', 'white'], alt: ['대체 추천', 'muted'] };
+// 1.5: 추천 이유를 배지보다 먼저 한 줄로 보여줘요 (예: '여름 뮤트도 잘 어울려요 · 보조 톤 일치')
+function reasonText(type, target) {
+  const T = TONES[target]; if (!T) return (LABEL[type] || LABEL.alt)[0];
+  if (type === 'primary') return `${T.name}에 딱 맞아요 · 대표 톤 일치`;
+  if (type === 'secondary') return `${T.name}도 잘 어울려요 · 보조 톤 일치`;
+  if (type === 'similar') return `비슷해요 · 같은 ${T.undertone}톤 계열`;
+  return '대체 추천 · 가진 것 중 가장 가까운 색';
+}
+const CAT_PICON = { '팔레트': 'palette', '블러셔': 'blush', '립': 'tube', '애교살 펜슬': 'aegyo', '립펜슬': 'lippencil' };
+const CAT_DEF_COLOR = { '팔레트': ['#E9C3B5', '#C99786', '#8F6658'], '블러셔': ['#EFA3A0'], '립': ['#D9737A'], '애교살 펜슬': ['#F1D6C8'], '립펜슬': ['#B76E6E'] };
 const PAO = p => (p.id === 'lil' || p.cat === '립' || EXTRA_CATS.includes(p.cat) ? 12 : 24);
 
 /* ---------- 날짜 (기기 현지 날짜 기준) ---------- */
@@ -74,12 +84,19 @@ const ro = w => { const c = String(w).charCodeAt(String(w).length - 1); const j 
 
 /* ---------- 저장소 ---------- */
 const KEY = 'ontone.v1';
-const fresh = () => ({ v: 1, onboarded: false, profile: { nickname: '', characterId: 'waves', toneId: null }, pouch: [], samplePouch: null, saved: [], posts: [], likes: [], settings: { expiryBanner: true, sampleMode: false }, today: null, lastRecipe: null, seeded: false });
+const fresh = () => ({ v: 1, custom: { products: [], shades: [] }, onboarded: false, profile: { nickname: '', characterId: 'waves', toneId: null }, pouch: [], samplePouch: null, saved: [], posts: [], likes: [], settings: { expiryBanner: true, sampleMode: false }, today: null, lastRecipe: null, seeded: false });
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
 if (!S || S.v !== 1) S = fresh();
 else { const f = fresh(); S = Object.assign(f, S, { profile: Object.assign(f.profile, S.profile), settings: Object.assign(f.settings, S.settings) }); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* 저장 불가 환경: 화면 안에서만 유지 */ } };
+/* 1.5: DB에 없는 제품을 직접 입력해 파우치에 넣어요. 이 기기에만 저장돼요. */
+if (!S.custom || !Array.isArray(S.custom.products)) S.custom = { products: [], shades: [] };
+function registerCustom() {
+  S.custom.products.forEach(p => { PRODUCTS[p.id] = p; });
+  S.custom.shades.forEach(s => { SHADES[s.id] = s; if (!BY_P[s.p]) BY_P[s.p] = []; if (!BY_P[s.p].includes(s)) BY_P[s.p].push(s); });
+}
+registerCustom();
 
 const ui = {};
 
@@ -115,22 +132,23 @@ function moodTarget(moodId) {
   return m.tones[0];
 }
 function buildRecipe(target, source) {
-  const items = []; let expired = 0, held = 0;
+  const items = []; let expired = 0, held = 0, unc = 0;
   for (const cat of CATS) {
     let best = null;
     for (const { it, sh } of pouchItems()) {
       const p = PRODUCTS[sh.p]; if (p.cat !== cat) continue;
       const d = dday(it.expiresAt);
       if (d < 0) { expired++; continue; }
+      if (sh.st === 'unclassified' || !TONES[sh.t1]) { unc++; continue; }
       if (sh.st === 'review' || sh.st === 'modifier') { held++; continue; }
       const m = toneSim(sh, target);
-      const score = m.score - (sh.st === 'provisional' ? 0.3 : 0) + (d <= 30 ? 0.5 : 0);
+      const score = m.score - (sh.st === 'provisional' || sh.st === 'user' ? 0.3 : 0) + (d <= 30 ? 0.5 : 0);
       if (!best || score > best.score || (score === best.score && d < best.d)) best = { it, sh, m, score, d };
     }
     if (!best && EXTRA_CATS.includes(cat)) continue; // 펜슬은 있을 때만 추가
     items.push(best ? { cat, pouchId: best.it.id, shadeId: best.sh.id, type: best.m.type, d: best.d } : { cat, empty: true });
   }
-  return { id: null, target, source, items, expired, held, createdAt: Date.now() };
+  return { id: null, target, source, items, expired, held, unc, createdAt: Date.now() };
 }
 function refsFor(target, cat) {
   return D.shades.filter(s => s.t1 === target && s.st === 'assessed' && PRODUCTS[s.p].cat === cat).slice(0, 2);
@@ -185,6 +203,7 @@ function tipText(x, sh, target) {
   else if (A && A.undertone !== T.undertone) out.push(A.undertone === '웜' ? '웜 계열 색이라 오늘 톤에선 살짝 튈 수 있어요. 아주 얇게 바르거나 핑크·모브 계열과 섞어 보세요.' : '쿨 계열 색이라 오늘 톤에선 창백해 보일 수 있어요. 얇게 바르고 코럴·피치 계열을 살짝 겹쳐 보세요.');
   else out.push('밝기나 선명도에 차이가 있어요. 밝은 톤이면 양을 줄이고, 깊은 톤이면 여러 번 겹쳐 맞춰 보세요.');
   if (sh.st === 'provisional') out.push('잠정 분류된 색이라 손등에 먼저 발라 보고 써 주세요.');
+  if (sh.st === 'user') out.push('직접 입력한 제품이라 내가 고른 톤으로 추천했어요.');
   if (x.d != null && x.d >= 0 && x.d <= 30) out.push(`유통기한이 ${x.d === 0 ? '오늘까지라' : x.d + '일 남아'} 먼저 쓰면 좋아요.`);
   return out.join(' ');
 }
@@ -488,6 +507,19 @@ function vToday() {
   <div class="foot"><button class="btn" data-act="make-recipe" data-target="${target || ''}" ${!target || empty ? 'disabled' : ''}>${target ? esc(ro(TONES[target].name)) + ' 레시피 만들기' : '톤을 골라 주세요'}</button></div>` };
 }
 
+/* 1.5: 팔레트 안에서 어느 칸을 쓰는지 (색 밝기 순서로 칸을 나눠요) */
+const PAL_ROLE = { '라이트': ['L', 'M', 'L'], '트루': ['L', 'M', 'D'], '브라이트': ['L', 'D', 'D'], '뮤트': ['M', 'M', 'D'], '딥': ['M', 'D', 'L'] };
+const lum = c => { const h = col(c); return (parseInt(h.slice(1, 3), 16) * 299 + parseInt(h.slice(3, 5), 16) * 587 + parseInt(h.slice(5, 7), 16) * 114) / 1000; };
+function palCells(sh) {
+  const cs = [...new Set((sh.c || []).map(col))].sort((x, y) => lum(y) - lum(x));
+  if (cs.length < 2 || sh.custom) return null;
+  const nm = cs.map((_, i) => (i === 0 ? '밝은 칸' : i === cs.length - 1 ? '진한 칸' : cs.length > 3 ? `중간 칸 ${i}` : '중간 칸'));
+  const role = { L: 0, M: Math.min(1, cs.length - 1), D: cs.length - 1 };
+  return { cs, nm, at: r => role[r] };
+}
+const NUM = ['1', '2', '3', '4', '5'];
+const cellTag = (pc, i) => `<span class="cell-tag"><i style="background:${pc.cs[i]}">${NUM[i]}</i>${pc.nm[i]}</span>`;
+
 function recipeView(rc, saved) {
   const T = TONES[rc.target]; if (!T) return '';
   const src = rc.source || {};
@@ -496,23 +528,38 @@ function recipeView(rc, saved) {
   const its = rc.items.map(x => {
     const sh = x.shadeId && SHADES[x.shadeId];
     const live = x.pouchId && pouch().find(i => i.id === x.pouchId);
-    return { ...x, sh, d: live ? dday(live.expiresAt) : null };
+    const d = live ? dday(live.expiresAt) : null;
+    return { ...x, sh, d, over: d != null && d < 0, gone: saved && x.pouchId && !live };
   });
+  const usable = its.filter(x => x.sh), missing = its.filter(x => !x.sh);
+  const n = usable.length;
   const trio = its.filter(x => MAIN_CATS.includes(x.cat)).map(x => `<figure><div class="ib">${x.sh ? tintImg(x.sh, '', x.cat) : `<img class="dim" src="assets/icons/${HERO_ICON[x.cat]}.png" alt="">`}</div><figcaption>${CAT_PART[x.cat]}</figcaption></figure>`).join('');
-  const list = its.map(x => {
-    if (!x.sh) {
-      const refs = refsFor(rc.target, x.cat);
-      return `<div class="ritem empty-r"><div class="top-r"><div class="ic"><img src="assets/icons/${CAT_ICON[x.cat]}.png" alt=""></div><div class="grow"><div class="cat">${CAT_PART[x.cat]} · ${x.cat}</div><div class="nm">파우치에 ${esc(josa(x.cat, '이', '가'))} 없어요</div></div></div>${refs.length ? `<p class="note">이 톤의 DB 속 색: ${refs.map(s => esc(`${PRODUCTS[s.p].brand} ${PRODUCTS[s.p].name} ${shadeName(s)}`)).join(', ')} (구매 연결 없는 참고 정보)</p>` : ''}${saved ? '' : `<button class="btn small sub" data-go="add">${esc(x.cat)} 등록하기</button>`}</div>`;
-    }
+  const card = x => {
     const p = PRODUCTS[x.sh.p], lb = LABEL[x.type] || LABEL.alt;
-    return `<div class="ritem"><div class="top-r"><div class="ic">${tintImg(x.sh)}</div><div class="grow"><div class="cat">${CAT_PART[x.cat]} · ${esc(p.cat)}</div><div class="nm">${esc(shadeName(x.sh))}</div><div class="br">${esc(p.brand)} ${esc(p.name)}</div></div></div>
-      <div class="chips"><span class="chip ${lb[1]}">${lb[0]}</span>${toneChip(x.sh.t1, 'tiny')}${x.d != null && x.d >= 0 && x.d <= 30 ? `<span class="chip pink tiny">D-${x.d || 'DAY'} 먼저 쓰기</span>` : ''}${statusChip(x.sh)}${dots(x.sh)}</div>
-      <div class="tip">${esc(tipText(x, x.sh, rc.target))}</div></div>`;
+    const warn = x.over ? '<div class="tip warn">사용기한이 지난 제품이에요. 이 조합은 기록으로 남겨 두지만, 이 제품은 새로 바르지 말고 교체해 주세요.</div>' : x.gone ? '<div class="tip warn">지금은 파우치에서 뺀 제품이에요. 기록으로만 남아 있어요.</div>' : '';
+    return `<div class="ritem ${x.over ? 'is-over' : ''}"><div class="top-r"><div class="ic">${tintImg(x.sh)}</div><div class="grow"><div class="cat">${CAT_PART[x.cat]} · ${esc(p.cat)}</div><div class="nm">${esc(shadeName(x.sh))}</div><div class="br">${esc(p.brand)} ${esc(p.name)}</div></div>${x.over ? '<span class="dday over">사용기한 지남</span>' : ''}</div>
+      <div class="reason ${lb[1]}">${esc(reasonText(x.type, rc.target))}</div>
+      <div class="chips">${x.sh.t1 && TONES[x.sh.t1] ? `<span class="chip tiny white">대표 톤</span>${toneChip(x.sh.t1, 'tiny')}` : ''}${x.sh.t2 && TONES[x.sh.t2] ? `<span class="chip tiny white">보조 톤</span>${toneChip(x.sh.t2, 'tiny')}` : ''}${!x.over && x.d != null && x.d >= 0 && x.d <= 30 ? `<span class="chip pink tiny">D-${x.d || 'DAY'} 먼저 쓰기</span>` : ''}${statusChip(x.sh)}${dots(x.sh)}</div>
+      ${warn}<div class="tip">${esc(tipText(x, x.sh, rc.target))}</div></div>`;
+  };
+  const emptyCard = x => {
+    const refs = refsFor(rc.target, x.cat);
+    return `<div class="ritem empty-r"><div class="top-r"><div class="ic"><img src="assets/icons/${CAT_ICON[x.cat]}.png" alt=""></div><div class="grow"><div class="cat">${CAT_PART[x.cat]} · ${x.cat}</div><div class="nm">파우치에 ${esc(josa(x.cat, '이', '가'))} 없어요</div></div></div>${refs.length ? `<p class="note">이 톤의 DB 속 색: ${refs.map(s => esc(`${PRODUCTS[s.p].brand} ${PRODUCTS[s.p].name} ${shadeName(s)}`)).join(', ')} (구매 연결 없는 참고 정보)</p>` : ''}${saved ? '' : `<button class="btn small sub" data-go="add">${esc(x.cat)} 등록하기</button>`}</div>`;
+  };
+  const how = usable.map(x => {
+    const pc = x.cat === '팔레트' ? palCells(x.sh) : null;
+    const steps = howSteps(x.cat, rc.target, x.sh), roles = PAL_ROLE[T.subtype] || PAL_ROLE['트루'];
+    const map = pc ? `<div class="pal-map" aria-label="팔레트 칸 안내">${pc.cs.map((c, i) => `<div class="cell"><i style="background:${c}"><b>${NUM[i]}</b></i><span>${pc.nm[i]}</span></div>`).join('')}</div><p class="note" style="margin:0 0 8px">실제 팔레트의 칸 배치는 제품마다 달라요. 화면 속 색과 가장 비슷한 칸을 찾아 써요.</p>` : '';
+    return `<div class="h"><img src="assets/icons/${CAT_ICON[x.cat]}.png" alt=""><h3>${CAT_PART[x.cat]} · ${esc(shadeName(x.sh))}${x.over ? ' <span class="dday over">사용기한 지남</span>' : ''}</h3></div>${map}<ul>${steps.map((st, i) => `<li>${pc && roles[i] ? cellTag(pc, pc.at(roles[i])) : ''}${esc(st)}</li>`).join('')}</ul>`;
   }).join('');
-  const how = its.filter(x => x.sh).map(x => `<div class="h"><img src="assets/icons/${CAT_ICON[x.cat]}.png" alt=""><h3>${CAT_PART[x.cat]} · ${esc(shadeName(x.sh))}</h3></div><ul>${howSteps(x.cat, rc.target, x.sh).map(s => `<li>${esc(s)}</li>`).join('')}</ul>`).join('');
   const note = [];
   if (rc.expired) note.push(`유통기한이 지난 제품 ${rc.expired}개는 빼고 골랐어요.`);
   if (rc.held) note.push(`톤 보류·믹싱용 제품 ${rc.held}개는 추천에서 뺐어요.`);
+  if (rc.unc) note.push(`톤이 미분류인 제품 ${rc.unc}개는 화장품 정보에서 톤을 정하면 추천에 들어가요.`);
+  const overN = usable.filter(x => x.over).length;
+  const catNames = [...new Set(usable.map(x => x.cat))].join('·');
+  const headline = !n ? '지금 추천할 수 있는 제품이 없어요' : missing.length ? `오늘은 ${catNames} ${n}개로 시작해요` : `내 파우치 속 ${n}개로 완성해요`;
+  const zero = !n ? `<div class="notice pink"><span><b>사용 가능한 제품을 등록해 주세요.</b><br>${rc.expired ? '파우치에 있는 제품이 모두 유통기한이 지났어요. ' : ''}${rc.unc ? '미분류 제품은 톤을 정하면 쓸 수 있어요. ' : ''}쓸 수 있는 제품이 하나라도 있으면 바로 레시피를 만들어 드려요.</span></div>` : '';
   return `
   <div class="rhead" style="${toneVars(rc.target)}">
     ${topBar(saved ? '저장한 레시피' : '오늘의 톤 레시피', { cls: 'clear' })}
@@ -521,20 +568,24 @@ function recipeView(rc, saved) {
     <p class="rguide">${esc(T.guide)}</p>
   </div>
   <div class="pad">
-    <div class="sec-h"><h2>내 파우치 속 조합</h2><span class="en">my pouch</span></div>
-    <div class="list">${list}</div>
-    ${note.length ? `<p class="note" style="margin-top:20px">${esc(note.join(' '))}</p>` : ''}
+    <div class="sec-h"><h2>${esc(headline)}</h2><span class="en">my pouch</span></div>
+    ${saved && overN ? `<div class="notice pink" style="margin-bottom:16px"><span>사용기한이 지난 제품 ${overN}개가 있어요. 조합은 기록으로 남겨 두고, 해당 제품에 표시해 뒀어요.</span></div>` : ''}
+    ${zero}
+    ${n ? `<div class="list">${usable.map(card).join('')}</div>` : ''}
     ${how ? `<div class="sec-h"><h2>바르는 방법</h2><span class="en">how to</span></div><div class="howto" style="--tbd:${col(T.mk)}">${how}</div>` : ''}
+    ${missing.length ? `<div class="sec-h"><h2>${n ? '더 채우면 좋은 단계' : '파우치에 없는 단계'}</h2><span class="en">next</span></div><div class="list">${missing.map(emptyCard).join('')}</div>` : ''}
+    ${note.length ? `<p class="note" style="margin-top:20px">${esc(note.join(' '))}</p>` : ''}
     <p class="swatch-note" style="margin-top:32px">화면 속 색은 DB의 색 설명으로 만든 참고용 색이에요. 실제 발색과 다를 수 있어요.</p>
   </div>`;
 }
+const usableCount = rc => (rc && rc.items ? rc.items.filter(x => x.shadeId && SHADES[x.shadeId]).length : 0);
 function vRecipe() {
   const rc = ui.recipe || S.lastRecipe;
   if (!rc || !TONES[rc.target]) return { redirect: 'today' };
   ui.recipe = rc;
   const isSaved = rc.id && S.saved.some(s => s.id === rc.id);
   return { foot: 1, html: recipeView(rc, false) + `
-  <div class="foot"><div class="btns"><button class="btn" data-act="save-recipe" ${isSaved ? 'disabled' : ''}>${isSaved ? '저장했어요' : '조합 저장하기'}</button><button class="btn sub" data-act="share-recipe">커뮤니티에 공유</button></div></div>` };
+  <div class="foot">${usableCount(rc) ? `<div class="btns"><button class="btn" data-act="save-recipe" ${isSaved ? 'disabled' : ''}>${isSaved ? '저장했어요' : '조합 저장하기'}</button><button class="btn sub" data-act="share-recipe">커뮤니티에 공유</button></div>` : '<button class="btn" data-go="add">화장품 등록하기</button>'}</div>` };
 }
 
 function vPouch() {
@@ -549,7 +600,7 @@ function vPouch() {
   <div class="filter" role="tablist">${['전체'].concat(CATS).map(c => `<button role="tab" aria-selected="${f === c}" class="${f === c ? 'on' : ''}" data-act="pf" data-id="${c}">${c} ${cnt(c)}</button>`).join('')}</div>
   <div class="sort"><span>${list.length}개</span><button data-act="ps">${IC.sort}${sort === 'expiry' ? '유통기한 임박순' : '최근 등록순'}</button></div>
   <div class="pad list">
-    ${list.length ? list.map(({ it, sh }) => { const p = PRODUCTS[sh.p]; return `<button class="row tap" data-act="open-item" data-id="${esc(it.id)}"><div class="ic">${tintImg(sh)}</div><div class="body"><span class="brand">${esc(p.brand)} · ${esc(p.name)}</span><span class="name">${esc(shadeName(sh))}</span><div class="meta">${toneChip(sh.t1, 'tiny')}${dots(sh)}</div></div>${ddayBadge(it.expiresAt)}</button>`; }).join('')
+    ${list.length ? list.map(({ it, sh }) => { const p = PRODUCTS[sh.p]; return `<button class="row tap" data-act="open-item" data-id="${esc(it.id)}"><div class="ic">${tintImg(sh)}</div><div class="body"><span class="brand">${esc(p.brand)} · ${esc(p.name)}</span><span class="name">${esc(shadeName(sh))}</span><div class="meta">${toneChip(sh.t1, 'tiny') || '<span class="chip tiny white">미분류</span>'}${sh.custom ? '<span class="chip tiny white">직접 입력</span>' : ''}${dots(sh)}</div></div>${ddayBadge(it.expiresAt)}</button>`; }).join('')
       : `<div class="empty"><img src="assets/icons/pouch.png" alt=""><h3>${all.length ? '이 종류는 아직 없어요' : '파우치가 비어 있어요'}</h3><p class="sm" style="margin-top:12px">가진 화장품을 등록하면 오늘의 조합을 만들어 드려요.</p>${all.length ? '' : '<button class="btn sub small" style="margin-top:24px" data-act="sample-on">샘플 파우치로 체험하기</button>'}</div>`}
   </div>
   <button class="fab" data-go="add">${IC.plus}화장품 추가</button>`, pb: 130 };
@@ -561,8 +612,9 @@ function vAdd() {
   <div class="pad gap">
     <h1>어떻게 등록할까요?</h1>
     <button class="method rec" data-act="start-scan"><img src="assets/icons/sparkle.png" alt=""><div class="grow"><b>사진으로 찾기</b><span>제품명·호수 글자가 보이게 찍으면 글자를 읽어 DB에서 찾아요</span></div>${IC.chev}</button>
-    <button class="method" data-act="start-pick"><img src="assets/icons/pouch.png" alt=""><div class="grow"><b>직접 고르기</b><span>브랜드 → 제품 → 호수 순서로 골라요</span></div>${IC.chev}</button>
-    <div class="notice gray"><span>지금 온톤 DB에는 <b>${D.products.length}개 제품, ${D.shades.length}가지 색</b>이 들어 있어요 (${esc(D.checked)} 조회 기준). 목록에 없는 제품은 아직 등록할 수 없어요.</span></div>
+    <button class="method" data-act="start-pick"><img src="assets/icons/pouch.png" alt=""><div class="grow"><b>목록에서 고르기</b><span>브랜드 → 제품 → 호수 순서로 골라요</span></div>${IC.chev}</button>
+    <button class="method" data-act="start-manual"><img src="assets/icons/toggle.png" alt=""><div class="grow"><b>목록에 없는 제품 직접 입력</b><span>제품명·종류·사용기한만 넣으면 돼요. 톤을 모르면 ‘미분류’로 보관해요</span></div>${IC.chev}</button>
+    <div class="notice gray"><span>지금 온톤 DB에는 <b>${D.products.length}개 제품, ${D.shades.length}가지 색</b>이 들어 있어요 (${esc(D.checked)} 조회 기준). 목록에 없는 제품도 직접 입력해서 파우치에 넣을 수 있어요.</span></div>
     <div class="chips">${D.products.map(p => `<span class="chip tiny">${esc(p.brand)} ${esc(p.name)}</span>`).join('')}</div>
   </div>` };
 }
@@ -589,7 +641,7 @@ function vScan() {
     res = `<div class="sec-h" style="margin:32px 0 0"><h2>찾은 결과</h2>${s.sampleShade ? '<span class="chip tiny">예시 라벨</span>' : ''}</div>
     ${r.candidates.length ? `<div class="list">${r.candidates.map((c, i) => `<button class="cand ${i === 0 ? 'best' : ''}" data-act="pick-shade" data-id="${esc(c.shade.id)}"><div class="ic">${tintImg(c.shade)}</div><div class="grow"><span class="xs sub">${esc(c.product.brand)} · ${esc(c.product.name)}</span><b>${esc(shadeName(c.shade))}</b>${i === 0 ? '<span class="xs">가장 비슷해요 · 눌러서 파우치에 넣기</span>' : ''}</div>${IC.chev}</button>`).join('')}</div>`
       : top ? `<div class="notice"><span>제품은 <b>${esc(top.p.brand)} ${esc(top.p.name)}</b>${esc(ro(top.p.name).slice(top.p.name.length))} 보이는데 호수를 읽지 못했어요.</span></div><button class="btn" data-act="pick-product" data-id="${top.p.id}">이 제품에서 호수 고르기</button>`
-        : '<div class="notice pink"><span>글자는 읽었지만 DB에서 맞는 제품을 찾지 못했어요. 제품명이 크게 보이게 다시 찍거나 직접 골라 주세요.</span></div><button class="btn" data-act="start-pick">직접 고르기</button>'}
+        : '<div class="notice pink"><span>글자는 읽었지만 온톤 DB에 없는 제품이에요. 직접 입력하면 파우치에 넣을 수 있어요.</span></div><div class="btns"><button class="btn" data-act="start-manual" data-from="scan">직접 입력하기</button><button class="btn sub" data-act="start-pick">목록에서 고르기</button></div>'}
     <details class="card"><summary style="font-weight:700;cursor:pointer">읽은 글자 보기·고치기</summary><textarea class="input ocr-text" id="ocrText" style="margin-top:16px;background:#fff" aria-label="읽은 글자">${esc(s.text)}</textarea><button class="btn small" style="margin-top:16px" data-act="ocr-rematch">이 글자로 다시 찾기</button></details>`;
   }
   return { html: `
@@ -600,7 +652,7 @@ function vScan() {
     ${s.status === 'error' ? `<div class="notice pink"><span>${s.error === 'engine-missing' ? '사진 인식 파일을 불러올 수 없어요. 배포 링크나 로컬 서버로 열면 동작해요.' : '글자 인식을 마치지 못했어요. 다시 시도하거나 직접 골라 주세요.'}<br><span class="xs sub">${esc(s.error === 'engine-missing' ? '' : s.error || '')}</span></span></div>` : ''}
     ${res}
     ${s.status !== 'loading' ? `<div class="btns"><label class="btn file-btn">${IC.camera}${s.preview ? '다른 사진' : '사진 올리기'}<input type="file" accept="image/*" data-act="ocr-file" aria-label="사진 고르기"></label><button class="btn sub" data-act="ocr-sample">예시 라벨로 해보기</button></div>` : ''}
-    <p class="note center">인식이 어렵다면 <button class="btn ghost small" style="display:inline-flex;min-height:36px;padding:0 4px;text-decoration:underline" data-act="start-pick">직접 고르기</button>로 등록할 수 있어요.</p>
+    <p class="note center">인식이 어렵다면 <button class="btn ghost small" style="display:inline-flex;min-height:36px;padding:0 4px;text-decoration:underline" data-act="start-pick">목록에서 고르기</button>나 <button class="btn ghost small" style="display:inline-flex;min-height:36px;padding:0 4px;text-decoration:underline" data-act="start-manual" data-from="scan">직접 입력</button>으로 등록할 수 있어요.</p>
   </div>` };
 }
 
@@ -609,7 +661,7 @@ function vPick() {
   const owned = new Set(pouch().map(i => i.shadeId));
   let title = '브랜드를 골라 주세요', body = '';
   if (!pk.brand) {
-    body = `<div class="brand-grid">${BRANDS.map(b => { const ps = D.products.filter(p => p.brand === b); return `<button class="brand-btn" data-act="pick-brand" data-id="${esc(b)}"><b>${esc(b)}</b><span>${ps.map(p => p.cat).join('·')} ${ps.length}개 제품</span></button>`; }).join('')}</div>`;
+    body = `<div class="brand-grid">${BRANDS.map(b => { const ps = D.products.filter(p => p.brand === b); return `<button class="brand-btn" data-act="pick-brand" data-id="${esc(b)}"><b>${esc(b)}</b><span>${ps.map(p => p.cat).join('·')} ${ps.length}개 제품</span></button>`; }).join('')}</div><button class="method" data-act="start-manual" data-from="pick"><img src="assets/icons/toggle.png" alt=""><div class="grow"><b>찾는 제품이 없나요?</b><span>제품명·종류·사용기한만 넣어 직접 입력해요</span></div>${IC.chev}</button>`;
   } else if (!pk.product) {
     title = '제품을 골라 주세요';
     body = `<div class="list">${D.products.filter(p => p.brand === pk.brand).map(p => `<button class="row tap" data-act="pick-product" data-id="${p.id}"><div class="ic"><img src="assets/icons/${ICON_FILE[p.icon]}.png" alt=""></div><div class="body"><span class="brand">${esc(p.cat)} · ${BY_P[p.id].length}가지 색</span><span class="name">${esc(p.name)}</span><span class="xs sub">${esc(p.scope || '')}</span></div><span class="chev">${IC.chev}</span></button>`).join('')}</div>`;
@@ -622,7 +674,7 @@ function vPick() {
   }
   const crumbs = [pk.brand && `<button class="chip black" data-act="pick-reset">${esc(pk.brand)} ✕</button>`, pk.product && `<button class="chip" data-act="pick-unproduct">${esc(PRODUCTS[pk.product].name)} ✕</button>`].filter(Boolean).join('');
   return { html: `
-  <div class="top"><button class="icon-btn" data-act="pick-back" aria-label="뒤로">${IC.back}</button><div class="t">직접 고르기</div></div>
+  <div class="top"><button class="icon-btn" data-act="pick-back" aria-label="뒤로">${IC.back}</button><div class="t">목록에서 고르기</div></div>
   <div class="pad gap">
     ${crumbs ? `<div class="chips">${crumbs}</div>` : ''}
     <h2>${title}</h2>
@@ -652,6 +704,29 @@ function vConfirm() {
   <div class="foot"><button class="btn" data-act="confirm-add">파우치에 넣기</button></div>` };
 }
 
+function toneOptions(sel) {
+  return `<option value="" ${!sel ? 'selected' : ''}>모르겠어요 (미분류로 보관)</option>` + SEASONS.map(se => `<optgroup label="${esc(se)}">${D.tones.filter(t => t.season === se).map(t => `<option value="${t.id}" ${sel === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</optgroup>`).join('');
+}
+function vManual() {
+  const m = ui.manual || (ui.manual = { cat: null, name: '', brand: '', shade: '', tone: '', color: '', exp: '' });
+  const defExp = m.cat ? addMonths(today(), PAO({ cat: m.cat, id: '' })) : '';
+  return { foot: 1, html: `
+  ${topBar('직접 입력')}
+  <div class="pad gap">
+    <h1>목록에 없는 제품을<br>파우치에 넣어요</h1>
+    <p class="sub sm">필수는 <b>종류·제품명·사용기한</b> 세 가지예요. 톤을 모르면 ‘미분류’로 보관했다가 나중에 정할 수 있어요.</p>
+    <div class="field"><span>종류 (필수)</span><div class="chips" role="radiogroup">${CATS.map(c => `<button class="chip ${m.cat === c ? 'black' : ''}" role="radio" aria-checked="${m.cat === c}" data-act="m-cat" data-id="${esc(c)}">${esc(c)}</button>`).join('')}</div></div>
+    <label class="field"><span>제품명 (필수)</span><input class="input" id="mName" maxlength="40" placeholder="예: 무드 글로우 립틴트" value="${esc(m.name)}" data-in="m-name" autocomplete="off"></label>
+    <label class="field"><span>브랜드 (선택)</span><input class="input" maxlength="20" placeholder="예: 온톤" value="${esc(m.brand)}" data-in="m-brand" autocomplete="off"></label>
+    <label class="field"><span>호수·색 이름 (선택)</span><input class="input" maxlength="20" placeholder="예: 03 로즈 베이지" value="${esc(m.shade)}" data-in="m-shade" autocomplete="off"></label>
+    <label class="field"><span>사용기한 (필수)</span><input type="date" class="input" id="mExp" value="${esc(m.exp || defExp)}" data-in="m-exp"></label>
+    <p class="note" style="margin-top:-12px">제품에 적힌 날짜가 없으면 오늘 개봉 기준 ${m.cat ? PAO({ cat: m.cat, id: '' }) + '개월' : '기본 기간'}으로 미리 넣어 둬요.</p>
+    <label class="field"><span>톤 (선택)</span><select class="input" data-act="m-tone">${toneOptions(m.tone)}</select></label>
+    <label class="field"><span>대표 색 (선택 · 화면 표시용)</span><input type="color" class="input color-in" value="${esc(m.color || (m.cat ? CAT_DEF_COLOR[m.cat][0] : '#D9737A'))}" data-in="m-color" aria-label="대표 색"></label>
+    <p class="note">직접 입력한 제품은 이 기기에만 저장돼요. 톤을 고르면 그 톤을 기준으로 추천에 들어가고, 미분류는 추천에서 빠져요.</p>
+  </div>
+  <div class="foot"><button class="btn" data-act="manual-add">파우치에 넣기</button></div>` };
+}
 function vItem() {
   const it = pouch().find(i => i.id === ui.itemId); if (!it || !SHADES[it.shadeId]) return { redirect: 'pouch' };
   const sh = SHADES[it.shadeId], p = PRODUCTS[sh.p];
@@ -663,7 +738,8 @@ function vItem() {
     ${tintImg(sh, 'big-ic')}
     <div class="center"><span class="sub sm">${esc(p.brand)} · ${esc(p.name)}</span><h2 style="margin-top:6px">${esc(shadeName(sh))}</h2><div class="chips" style="justify-content:center;margin-top:16px">${ddayBadge(it.expiresAt)}${sh.ed ? `<span class="chip">${esc(sh.ed)}</span>` : ''}</div></div>
     <div class="card"><h3 style="margin-bottom:20px">톤 정보</h3>
-      <dl class="kv" style="margin:0"><dt>주 톤</dt><dd>${toneChip(sh.t1) || '-'}</dd><dt>보조 톤</dt><dd>${sh.t2 ? toneChip(sh.t2) : '-'}</dd><dt>분류 상태</dt><dd>${STATUS[sh.st]}</dd>${sh.bt ? `<dt>브랜드 표기</dt><dd>${esc(sh.bt)}</dd>` : ''}</dl>
+      ${sh.custom ? `<label class="field" style="margin-bottom:20px"><span>톤 (직접 입력한 제품)</span><select class="input" data-act="item-tone">${toneOptions(sh.t1)}</select></label>` : ''}
+      <dl class="kv" style="margin:0"><dt>주 톤</dt><dd>${toneChip(sh.t1) || '미분류'}</dd><dt>보조 톤</dt><dd>${sh.t2 ? toneChip(sh.t2) : '-'}</dd><dt>분류 상태</dt><dd>${STATUS[sh.st]}</dd>${sh.bt ? `<dt>브랜드 표기</dt><dd>${esc(sh.bt)}</dd>` : ''}</dl>
       <p class="note" style="margin-top:20px">${esc(sh.note)}</p>
       <div class="swatch-note" style="margin-top:14px">${dots(sh)} 색 설명으로 만든 참고용 색</div></div>
     <div class="card gap"><h3>유통기한</h3>
@@ -678,7 +754,8 @@ function vItem() {
 function savedCard(r) {
   const T = TONES[r.target]; if (!T) return '';
   const its = r.items.filter(x => x.shadeId && SHADES[x.shadeId]);
-  return `<button class="saved-card" data-act="open-saved" data-id="${esc(r.id)}"><div class="hd" style="${toneVars(r.target)}"><b>${esc(T.name)}</b><span class="xs">${fmt(ymd(new Date(r.createdAt)))}</span></div><div class="bd">${its.map(x => tintImg(SHADES[x.shadeId])).join('')}<div class="names">${its.map(x => esc(shadeName(SHADES[x.shadeId]))).join('<br>')}</div></div></button>`;
+  const over = its.filter(x => { const l = x.pouchId && pouch().find(i => i.id === x.pouchId); return l && dday(l.expiresAt) < 0; }).length;
+  return `<button class="saved-card" data-act="open-saved" data-id="${esc(r.id)}"><div class="hd" style="${toneVars(r.target)}"><b>${esc(T.name)}</b>${over ? `<span class="dday over">사용기한 지남 ${over}</span>` : ''}<span class="xs">${fmt(ymd(new Date(r.createdAt)))}</span></div><div class="bd">${its.map(x => tintImg(SHADES[x.shadeId])).join('')}<div class="names">${its.map(x => esc(shadeName(SHADES[x.shadeId]))).join('<br>')}</div></div></button>`;
 }
 function vSaved() {
   return { html: `
@@ -689,7 +766,7 @@ function vSaved() {
 }
 function vSavedRecipe() {
   const r = S.saved.find(x => x.id === ui.savedId); if (!r) return { redirect: 'saved' };
-  return { foot: 1, html: recipeView(r, true) + `<div class="foot"><div class="btns"><button class="btn" data-act="share-saved">커뮤니티에 공유</button><button class="btn sub" data-act="del-saved">삭제</button></div></div>` };
+  return { foot: 1, html: recipeView(r, true) + `<div class="foot"><div class="btns">${usableCount(r) ? '<button class="btn" data-act="share-saved">커뮤니티에 공유</button>' : ''}<button class="btn sub" data-act="del-saved">삭제</button></div></div>` };
 }
 
 function miniRecipe(r) {
@@ -770,7 +847,7 @@ function vMy() {
       <button class="mi danger" data-act="reset"><span style="width:32px;height:32px;display:grid;place-items:center">${IC.trash}</span><span class="grow">내 데이터 모두 지우기</span></button>
     </div>
     <div class="menu-h">앱 정보</div>
-    <div class="menu">${mi('data-go="about"', 'assets/icons/calendar.png', '온톤 소개와 사용 방법', '')}${mi('data-go="ai-info"', 'assets/icons/sparkle.png', 'AI 활용 안내', '')}<div class="mi"><span class="grow">버전</span><span class="v">1.4 · 과제용 프로토타입</span></div></div>
+    <div class="menu">${mi('data-go="about"', 'assets/icons/calendar.png', '온톤 소개와 사용 방법', '')}${mi('data-go="ai-info"', 'assets/icons/sparkle.png', 'AI 활용 안내', '')}<div class="mi"><span class="grow">버전</span><span class="v">1.5 · 과제용 프로토타입</span></div></div>
   </div>` };
 }
 function vMyPosts() {
@@ -835,7 +912,7 @@ const R = {
   intro: { v: vIntro, guest: 1 }, profile: { v: vProfile, guest: 1, parent: 'intro' }, tone: { v: vTone, guest: 1, parent: () => (S.onboarded ? ui.toneReturn || 'my' : 'profile') },
   check: { v: vCheck, guest: 1, parent: 'tone' }, home: { v: vHome }, today: { v: vToday, parent: 'home' }, recipe: { v: vRecipe, parent: 'today' },
   pouch: { v: vPouch, parent: 'home' }, add: { v: vAdd, parent: 'pouch' }, scan: { v: vScan, parent: 'add' }, pick: { v: vPick, parent: 'add' },
-  confirm: { v: vConfirm, parent: () => ui.confirmFrom || 'pick' }, item: { v: vItem, parent: 'pouch' }, saved: { v: vSaved, parent: 'home' },
+  confirm: { v: vConfirm, parent: () => ui.confirmFrom || 'pick' }, manual: { v: vManual, parent: () => ui.manualFrom || 'add' }, item: { v: vItem, parent: 'pouch' }, saved: { v: vSaved, parent: 'home' },
   'saved-recipe': { v: vSavedRecipe, parent: 'saved' }, community: { v: vCommunity }, post: { v: vPost, parent: () => ui.postFrom || 'community' },
   write: { v: vWrite, parent: () => ui.writeFrom || 'community' }, my: { v: vMy }, 'edit-profile': { v: vEditProfile, parent: 'my' },
   myposts: { v: vMyPosts, parent: 'my' }, about: { v: vAbout, parent: 'my' }, 'ai-info': { v: vAI, parent: 'my' }
@@ -947,11 +1024,12 @@ const ACT = {
   },
   'save-recipe': () => {
     const rc = ui.recipe; if (!rc) return;
+    if (!usableCount(rc)) { toast('사용 가능한 제품을 먼저 등록해 주세요'); return; }
     if (!rc.id) rc.id = uid();
     if (!S.saved.some(s => s.id === rc.id)) S.saved.unshift(JSON.parse(JSON.stringify(rc)));
     S.lastRecipe = rc; save(); toast('톤 레시피를 저장했어요', 'sparkle'); render();
   },
-  'share-recipe': () => { if (ui.recipe) shareRecipe(ui.recipe); },
+  'share-recipe': () => { if (ui.recipe && usableCount(ui.recipe)) shareRecipe(ui.recipe); else toast('사용 가능한 제품을 먼저 등록해 주세요'); },
   'pf': el => { ui.pf = el.dataset.id; render(); },
   'ps': () => { ui.ps = (ui.ps || 'expiry') === 'expiry' ? 'recent' : 'expiry'; render(); },
   'open-item': el => { ui.itemId = el.dataset.id; go('item'); },
@@ -965,6 +1043,29 @@ const ACT = {
   'pick-unproduct': () => { ui.pick.product = null; render(); },
   'pick-back': () => { const pk = ui.pick || {}; if (pk.product) { pk.product = null; render(); } else if (pk.brand) { pk.brand = null; render(); } else go('add'); },
   'pick-shade': el => openConfirm(el.dataset.id, cur() === 'scan' ? 'scan' : 'pick'),
+  'start-manual': el => { ui.manual = null; ui.manualFrom = (el && el.dataset.from) || 'add'; go('manual'); },
+  'm-cat': el => {
+    const m = ui.manual; const prevDef = m.cat ? addMonths(today(), PAO({ cat: m.cat, id: '' })) : '';
+    m.cat = el.dataset.id; if (!m.exp || m.exp === prevDef) m.exp = addMonths(today(), PAO({ cat: m.cat, id: '' }));
+    if (!m.colorTouched) m.color = CAT_DEF_COLOR[m.cat][0];
+    render();
+  },
+  'manual-add': () => {
+    const m = ui.manual; if (!m) return;
+    if (!m.cat) { toast('종류를 골라 주세요'); return; }
+    if (!m.name.trim()) { toast('제품명을 입력해 주세요'); $('#mName')?.focus(); return; }
+    const exp = m.exp || $('#mExp').value;
+    if (!validYmd(exp)) { toast('사용기한을 확인해 주세요'); return; }
+    const pid = 'u-' + uid(), tone = TONES[m.tone] ? m.tone : null;
+    const base = col(m.color || CAT_DEF_COLOR[m.cat][0]);
+    const prod = { id: pid, cat: m.cat, brand: m.brand.trim() || '직접 입력', name: m.name.trim(), icon: CAT_PICON[m.cat], custom: true, brandEn: [], nameEn: [] };
+    const shade = { id: pid + ':1', p: pid, no: '', name: m.shade.trim() || m.name.trim(), ed: null, t1: tone, t2: null, note: '직접 입력한 제품이에요.', bt: null, basis: '사용자 직접 입력', st: tone ? 'user' : 'unclassified', c: m.cat === '팔레트' ? [base, base, base] : [base], custom: true, al: [], src: [] };
+    S.custom.products.push(prod); S.custom.shades.push(shade); registerCustom();
+    const pao = PAO(prod);
+    pouch().push({ id: uid(), shadeId: shade.id, openedAt: today(), expiresAt: exp, pao, addedAt: Date.now(), source: 'custom' });
+    save(); ui.manual = null; ui.scan = null; ui.pf = '전체'; ui.ps = 'recent';
+    toast(tone ? '파우치에 넣었어요' : '미분류로 파우치에 넣었어요', 'pouch'); go('pouch');
+  },
   'confirm-add': () => {
     const c = ui.confirm; if (!c) return;
     if (!validYmd(c.openedAt)) { toast('개봉일을 확인해 주세요'); return; }
@@ -984,7 +1085,7 @@ const ACT = {
     const arr = pouch(), i = arr.findIndex(x => x.id === ui.itemId); if (i > -1) arr.splice(i, 1); save(); toast('파우치에서 뺐어요'); go('pouch');
   }),
   'open-saved': el => { ui.savedId = el.dataset.id; go('saved-recipe'); },
-  'share-saved': () => { const r = S.saved.find(x => x.id === ui.savedId); if (r) shareRecipe(r); },
+  'share-saved': () => { const r = S.saved.find(x => x.id === ui.savedId); if (r && usableCount(r)) shareRecipe(r); },
   'del-saved': () => sheet({ title: '이 레시피를 삭제할까요?', body: '삭제하면 되돌릴 수 없어요.', ok: '삭제' }, () => {
     S.saved = S.saved.filter(x => x.id !== ui.savedId); save(); toast('레시피를 삭제했어요'); go('saved');
   }),
@@ -1026,6 +1127,12 @@ const ACT = {
 const CHG = {
   'ocr-file': el => { const f = el.files && el.files[0]; if (f) startOCR(f); },
   'c-pao': el => { ui.confirm.pao = Number(el.value); refreshConfirmExp(); },
+  'm-tone': el => { ui.manual.tone = el.value; },
+  'item-tone': el => {
+    const it = pouch().find(i => i.id === ui.itemId); const sh = it && SHADES[it.shadeId]; if (!sh || !sh.custom) return;
+    sh.t1 = TONES[el.value] ? el.value : null; sh.st = sh.t1 ? 'user' : 'unclassified';
+    save(); toast(sh.t1 ? `${ro(TONES[sh.t1].name)} 정했어요` : '미분류로 바꿨어요', 'palette'); render();
+  },
   'set-banner': el => { S.settings.expiryBanner = el.checked; save(); toast(el.checked ? '유통기한 배너를 켰어요' : '유통기한 배너를 껐어요'); },
   'set-sample': el => {
     S.settings.sampleMode = el.checked; if (el.checked && !S.samplePouch) S.samplePouch = makeSamplePouch(); save();
@@ -1041,6 +1148,11 @@ const INP = {
   },
   'c-opened': el => { ui.confirm.openedAt = el.value; refreshConfirmExp(); },
   'c-custom': el => { ui.confirm.custom = el.value; refreshConfirmExp(); },
+  'm-name': el => { ui.manual.name = el.value; },
+  'm-brand': el => { ui.manual.brand = el.value; },
+  'm-shade': el => { ui.manual.shade = el.value; },
+  'm-exp': el => { ui.manual.exp = el.value; },
+  'm-color': el => { ui.manual.color = el.value; ui.manual.colorTouched = true; },
   'i-opened': el => {
     const it = pouch().find(i => i.id === ui.itemId); if (!it || !validYmd(el.value)) return;
     $('#iExp').value = addMonths(el.value, it.pao || PAO(PRODUCTS[SHADES[it.shadeId].p]));

@@ -53,8 +53,8 @@ function matchText(type, target) {
   if (type === 'similar') return TONES[target] ? `같은 ${TONES[target].undertone}톤 계열` : '비슷해요';
   return '대체 추천';
 }
-const toneTag = (id, tag, hit) => (id && TONES[id] ? `<span class="chip tone tiny tone-tag ${hit ? 'hit' : ''}" style="${toneVars(id)}"><small>${tag}</small>${esc(TONES[id].name)}</span>` : '');
-const tonePair = (sh, type) => toneTag(sh.t1, '대표톤', type === 'primary') + toneTag(sh.t2, '보조톤', type === 'secondary');
+const toneTag = (id, tag) => (id && TONES[id] ? `<span class="chip tone tone-tag" style="${toneVars(id)}"><small>${tag}</small>${esc(TONES[id].name)}</span>` : '');
+const tonePair = (sh, type) => toneTag(sh.t1, '대표톤') + toneTag(sh.t2, '보조톤');
 const CAT_PICON = { '팔레트': 'palette', '블러셔': 'blush', '립': 'tube', '애교살 펜슬': 'aegyo', '립펜슬': 'lippencil' };
 const CAT_DEF_COLOR = { '팔레트': ['#E9C3B5', '#C99786', '#8F6658'], '블러셔': ['#EFA3A0'], '립': ['#D9737A'], '애교살 펜슬': ['#F1D6C8'], '립펜슬': ['#B76E6E'] };
 const PAO = p => (p.id === 'lil' || p.cat === '립' || EXTRA_CATS.includes(p.cat) ? 12 : 24);
@@ -539,7 +539,7 @@ function recipeView(rc, saved) {
     const p = PRODUCTS[x.sh.p], lb = LABEL[x.type] || LABEL.alt;
     const warn = x.over ? '<div class="tip warn">사용기한이 지난 제품이에요. 이 조합은 기록으로 남겨 두지만, 이 제품은 새로 바르지 말고 교체해 주세요.</div>' : x.gone ? '<div class="tip warn">지금은 파우치에서 뺀 제품이에요. 기록으로만 남아 있어요.</div>' : '';
     return `<div class="ritem ${x.over ? 'is-over' : ''}"><div class="top-r"><div class="ic">${tintImg(x.sh)}</div><div class="grow"><div class="cat">${CAT_PART[x.cat]} · ${esc(p.cat)}</div><div class="nm">${esc(shadeName(x.sh))}</div><div class="br">${esc(p.brand)} ${esc(p.name)}</div></div>${x.over ? '<span class="dday over">사용기한 지남</span>' : ''}</div>
-      <div class="chips match-row"><span class="chip tiny ${lb[1]}">${esc(matchText(x.type, rc.target))}</span>${tonePair(x.sh, x.type)}${!x.over && x.d != null && x.d >= 0 && x.d <= 30 ? `<span class="chip pink tiny">D-${x.d || 'DAY'} 먼저 쓰기</span>` : ''}${statusChip(x.sh)}${dots(x.sh)}</div>
+      <div class="chips match-row"><span class="chip ${lb[1]}">${esc(matchText(x.type, rc.target))}</span>${tonePair(x.sh, x.type)}${!x.over && x.d != null && x.d >= 0 && x.d <= 30 ? `<span class="chip pink tiny">D-${x.d || 'DAY'} 먼저 쓰기</span>` : ''}${statusChip(x.sh)}${dots(x.sh)}</div>
       ${warn}<div class="tip">${esc(tipText(x, x.sh, rc.target))}</div></div>`;
   };
   const emptyCard = x => {

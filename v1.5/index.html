@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>온톤 on-tone</title>
+<meta name="claude:search" content="온톤(on-tone)은 내가 가진 색조 화장품만으로 퍼스널컬러와 오늘의 무드에 맞는 섀도·블러셔·립 조합을 추천해 주는 화장 초보용 모바일 앱 프로토타입이에요. 캐릭터와 톤을 고르고, 사진 글자 인식이나 직접 선택으로 파우치에 화장품을 넣고, 유통기한 D-day와 저장한 레시피, 커뮤니티 게시판을 써 볼 수 있어요. 흰 바탕에 민트·핑크 블러와 3D 아이콘, 검은 둥근 버튼을 쓴 깔끔한 앱 화면이에요.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="assets/icons/toggle.png">
+<link rel="stylesheet" href="vendor/pretendard/pretendardvariable-dynamic-subset.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&amp;display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<aside class="desk-info" aria-label="앱 안내">
+  <img class="lb" src="assets/logo/vertical.png" alt="on tone"><img class="lw" src="assets/logo/vertical-white.png" alt="">
+  <h2>가진 화장품으로<br>오늘의 톤 맞추기</h2>
+  <p>화장 초보가 이미 가진 섀도·블러셔·립으로 퍼스널컬러와 무드에 맞는 조합을 찾는 앱 프로토타입이에요.</p>
+  <ul><li>처음이라면 첫 화면의 ‘샘플 파우치로 바로 둘러보기’를 눌러 보세요.</li><li>휴대폰에서 열면 앱처럼 전체 화면으로 보여요.</li><li>기록은 이 브라우저에만 저장돼요.</li></ul>
+  <p class="ver">과제용 프로토타입 1.5</p>
+</aside>
+<div class="phone" id="phone">
+  <main class="screen" id="screen" tabindex="-1"></main>
+  <div class="dock" id="dock"></div>
+  <nav class="nav" id="nav" hidden aria-label="메인 메뉴">
+    <a href="#community" data-tab="community"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.5a2 2 0 0 1-2 2H8l-4 3.5V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01" stroke-width="2.6"/></svg><span>커뮤니티</span></a>
+    <a href="#home" data-tab="home" class="home"><span class="c"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v10.5h13V9"/><path d="M10 19.5v-5h4v5"/></svg></span><span class="l">홈</span></a>
+    <a href="#my" data-tab="my"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5c1.2-3.6 4.1-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg><span>마이</span></a>
+  </nav>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div id="sheet"></div>
+  <div class="splash" id="splash" role="img" aria-label="온톤 로딩 화면">
+    <i class="b1"></i><i class="b2"></i>
+    <div class="logo-set"><img class="mark" src="assets/logo/vertical.png" alt="on tone"><img class="tg" src="assets/icons/toggle.png" alt=""></div>
+    <p class="cap">내 파우치 속에서 찾는 오늘의 톤</p>
+  </div>
+</div>
+<noscript><p style="padding:24px">온톤은 자바스크립트가 켜져 있어야 동작해요.</p></noscript>
+<script src="js/data.js"></script>
+<script src="js/ocr.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

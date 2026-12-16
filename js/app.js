@@ -46,14 +46,15 @@ const HERO_ICON = { '팔레트': 'palette', '블러셔': 'shadow', '립': 'lipst
 const ICON_FILE = { palette: 'palette', blush: 'blush', pot: 'shadow', tube: 'tube', aegyo: 'aegyo', lippencil: 'lippencil' };
 const STATUS = { assessed: '톤 분류 완료', provisional: '잠정 분류', review: '톤 보류', modifier: '믹싱용', user: '내가 고른 톤', unclassified: '미분류' };
 const LABEL = { primary: ['딱 맞아요', 'mint'], secondary: ['잘 어울려요', 'pink'], similar: ['비슷해요', 'white'], alt: ['대체 추천', 'muted'] };
-// 1.5: 추천 이유를 배지보다 먼저 한 줄로 보여줘요 (예: '여름 뮤트도 잘 어울려요 · 보조 톤 일치')
-function reasonText(type, target) {
-  const T = TONES[target]; if (!T) return (LABEL[type] || LABEL.alt)[0];
-  if (type === 'primary') return `${T.name}에 딱 맞아요 · 대표 톤 일치`;
-  if (type === 'secondary') return `${T.name}도 잘 어울려요 · 보조 톤 일치`;
-  if (type === 'similar') return `비슷해요 · 같은 ${T.undertone}톤 계열`;
-  return '대체 추천 · 가진 것 중 가장 가까운 색';
+// 1.6: 레시피 카드 첫 배지를 '대표톤 일치'·'보조톤 일치'로, 바로 옆에 대표톤·보조톤을 나란히 보여줘요
+function matchText(type, target) {
+  if (type === 'primary') return '대표톤 일치';
+  if (type === 'secondary') return '보조톤 일치';
+  if (type === 'similar') return TONES[target] ? `같은 ${TONES[target].undertone}톤 계열` : '비슷해요';
+  return '대체 추천';
 }
+const toneTag = (id, tag, hit) => (id && TONES[id] ? `<span class="chip tone tiny tone-tag ${hit ? 'hit' : ''}" style="${toneVars(id)}"><small>${tag}</small>${esc(TONES[id].name)}</span>` : '');
+const tonePair = (sh, type) => toneTag(sh.t1, '대표톤', type === 'primary') + toneTag(sh.t2, '보조톤', type === 'secondary');
 const CAT_PICON = { '팔레트': 'palette', '블러셔': 'blush', '립': 'tube', '애교살 펜슬': 'aegyo', '립펜슬': 'lippencil' };
 const CAT_DEF_COLOR = { '팔레트': ['#E9C3B5', '#C99786', '#8F6658'], '블러셔': ['#EFA3A0'], '립': ['#D9737A'], '애교살 펜슬': ['#F1D6C8'], '립펜슬': ['#B76E6E'] };
 const PAO = p => (p.id === 'lil' || p.cat === '립' || EXTRA_CATS.includes(p.cat) ? 12 : 24);
@@ -538,8 +539,7 @@ function recipeView(rc, saved) {
     const p = PRODUCTS[x.sh.p], lb = LABEL[x.type] || LABEL.alt;
     const warn = x.over ? '<div class="tip warn">사용기한이 지난 제품이에요. 이 조합은 기록으로 남겨 두지만, 이 제품은 새로 바르지 말고 교체해 주세요.</div>' : x.gone ? '<div class="tip warn">지금은 파우치에서 뺀 제품이에요. 기록으로만 남아 있어요.</div>' : '';
     return `<div class="ritem ${x.over ? 'is-over' : ''}"><div class="top-r"><div class="ic">${tintImg(x.sh)}</div><div class="grow"><div class="cat">${CAT_PART[x.cat]} · ${esc(p.cat)}</div><div class="nm">${esc(shadeName(x.sh))}</div><div class="br">${esc(p.brand)} ${esc(p.name)}</div></div>${x.over ? '<span class="dday over">사용기한 지남</span>' : ''}</div>
-      <div class="reason ${lb[1]}">${esc(reasonText(x.type, rc.target))}</div>
-      <div class="chips">${x.sh.t1 && TONES[x.sh.t1] ? `<span class="chip tiny white">대표 톤</span>${toneChip(x.sh.t1, 'tiny')}` : ''}${x.sh.t2 && TONES[x.sh.t2] ? `<span class="chip tiny white">보조 톤</span>${toneChip(x.sh.t2, 'tiny')}` : ''}${!x.over && x.d != null && x.d >= 0 && x.d <= 30 ? `<span class="chip pink tiny">D-${x.d || 'DAY'} 먼저 쓰기</span>` : ''}${statusChip(x.sh)}${dots(x.sh)}</div>
+      <div class="chips match-row"><span class="chip tiny ${lb[1]}">${esc(matchText(x.type, rc.target))}</span>${tonePair(x.sh, x.type)}${!x.over && x.d != null && x.d >= 0 && x.d <= 30 ? `<span class="chip pink tiny">D-${x.d || 'DAY'} 먼저 쓰기</span>` : ''}${statusChip(x.sh)}${dots(x.sh)}</div>
       ${warn}<div class="tip">${esc(tipText(x, x.sh, rc.target))}</div></div>`;
   };
   const emptyCard = x => {
@@ -803,7 +803,7 @@ function vPost() {
     <div class="who">${avatar(p.author.charId)}<div><div class="n">${esc(p.author.nick)}${p.mine ? '<span class="chip tiny mint">나</span>' : ''}${p.sample ? '<span class="chip tiny">예시</span>' : ''}</div><div class="t">${ago(p.createdAt)}${p.author.tone && TONES[p.author.tone] ? ' · ' + esc(TONES[p.author.tone].name) : ''}</div></div></div>
     <h2>${esc(p.title)}</h2>
     <p style="white-space:pre-wrap;font-size:15.5px;line-height:1.65">${esc(p.body)}</p>
-    ${r ? `<div class="card" style="padding:0;overflow:hidden"><div class="mini-recipe" style="${toneVars(r.target)};border-radius:0;padding:12px 16px"><span class="grow">${esc(TONES[r.target].name)} 톤 레시피</span><span class="en">${esc(TONES[r.target].en)}</span></div><div style="padding:8px 16px 12px">${rItems.map(x => { const s = SHADES[x.shadeId], pp = PRODUCTS[s.p], lb = LABEL[x.type] || LABEL.alt; return `<div class="card-h" style="padding:10px 0">${tintImg(s, 'i3d" style="width:44px;height:44px')}<div class="grow"><div class="xs sub">${CAT_PART[x.cat]} · ${esc(pp.brand)} ${esc(pp.name)}</div><b style="font-size:14.5px">${esc(shadeName(s))}</b></div><span class="chip tiny ${lb[1]}">${lb[0]}</span></div>`; }).join('')}</div></div>` : ''}
+    ${r ? `<div class="card" style="padding:0;overflow:hidden"><div class="mini-recipe" style="${toneVars(r.target)};border-radius:0;padding:12px 16px"><span class="grow">${esc(TONES[r.target].name)} 톤 레시피</span><span class="en">${esc(TONES[r.target].en)}</span></div><div style="padding:8px 16px 12px">${rItems.map(x => { const s = SHADES[x.shadeId], pp = PRODUCTS[s.p], lb = LABEL[x.type] || LABEL.alt; return `<div class="card-h" style="padding:10px 0">${tintImg(s, 'i3d" style="width:44px;height:44px')}<div class="grow"><div class="xs sub">${CAT_PART[x.cat]} · ${esc(pp.brand)} ${esc(pp.name)}</div><b style="font-size:14.5px">${esc(shadeName(s))}</b></div><span class="chip tiny ${lb[1]}">${esc(matchText(x.type, r.target))}</span></div>`; }).join('')}</div></div>` : ''}
     <div class="card-h"><button class="like ${liked ? 'on' : ''}" data-act="like" aria-pressed="${liked}">${liked ? IC.heartF : IC.heart}좋아요 ${likeCount(p)}</button><span class="grow"></span>${p.mine ? `<button class="btn ghost small" data-act="del-post">${IC.trash}삭제</button>` : ''}</div>
     <div class="sec-h" style="margin:24px 0 0"><h3>댓글 ${p.comments.length}</h3></div>
     <div class="list">${p.comments.map(c => `<div class="cmt">${avatar(c.charId)}<div class="grow"><div class="who" style="gap:8px"><span class="n" style="font-size:13.5px">${esc(c.nick)}</span><span class="t" style="margin:0">${ago(c.createdAt)}</span>${c.mine ? '<span class="chip tiny mint">나</span>' : ''}</div><p>${esc(c.body)}</p></div></div>`).join('') || '<p class="note">첫 댓글을 남겨 보세요.</p>'}</div>
@@ -847,7 +847,7 @@ function vMy() {
       <button class="mi danger" data-act="reset"><span style="width:32px;height:32px;display:grid;place-items:center">${IC.trash}</span><span class="grow">내 데이터 모두 지우기</span></button>
     </div>
     <div class="menu-h">앱 정보</div>
-    <div class="menu">${mi('data-go="about"', 'assets/icons/calendar.png', '온톤 소개와 사용 방법', '')}${mi('data-go="ai-info"', 'assets/icons/sparkle.png', 'AI 활용 안내', '')}<div class="mi"><span class="grow">버전</span><span class="v">1.5 · 과제용 프로토타입</span></div></div>
+    <div class="menu">${mi('data-go="about"', 'assets/icons/calendar.png', '온톤 소개와 사용 방법', '')}${mi('data-go="ai-info"', 'assets/icons/sparkle.png', 'AI 활용 안내', '')}<div class="mi"><span class="grow">버전</span><span class="v">1.6 · 과제용 프로토타입</span></div></div>
   </div>` };
 }
 function vMyPosts() {
